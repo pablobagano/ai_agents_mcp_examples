@@ -4,7 +4,7 @@ Provides mathematical operations as tools for calculation tasks.
 """
 
 import math
-import os
+from pathlib import Path
 from typing import Annotated
 
 from mcp.server.mcpserver import (
@@ -96,7 +96,7 @@ async def divide(a: float, b: float, ctx: Context) -> str:
         b: Divisor (number to divide by)
     """
     if b == 0:
-        return "Error: Division by zero is not allowed"
+        raise ValueError("Division by zero is not allowed")
 
     result = a / b
     await ctx.info(f"Dividing {a} by {b} = {result}")
@@ -111,14 +111,9 @@ async def power(base: float, exponent: float, ctx: Context) -> str:
         base: The base number
         exponent: The power to raise the base to
     """
-    try:
-        result = base**exponent
-        await ctx.info(
-            f"Raising {base} to the power of {exponent} = {result}"
-        )
-        return f"{base}^{exponent} = {result}"
-    except Exception as e:
-        return f"Error calculating power: {str(e)}"
+    result = math.pow(base, exponent)
+    await ctx.info(f"Raising {base} to the power of {exponent} = {result}")
+    return f"{base}^{exponent} = {result}"
 
 
 @mcp.tool()
@@ -129,7 +124,7 @@ async def square_root(number: float, ctx: Context) -> str:
         number: The number to find the square root of
     """
     if number < 0:
-        return "Error: Cannot calculate square root of negative number"
+        raise ValueError("Cannot calculate square root of negative number")
 
     result = math.sqrt(number)
     await ctx.info(f"Calculating the square root of {number} = {result}")
@@ -259,33 +254,16 @@ async def count_files(
     ctx: Context,
 ) -> str:
     """Count files in a given directory."""
-    root_uris = [root.uri for root in roots.roots]
+    # Roots are advisory: the server must enforce them itself.
+    # resolve() collapses ".." and follows symlinks before the comparison.
+    directory = Path(file_path).resolve()
+    allowed = [Path(root.uri.path).resolve() for root in roots.roots]
+    if not any(directory.is_relative_to(root) for root in allowed):
+        raise ValueError(f"Access denied: {file_path} is outside the allowed roots")
+    if not directory.is_dir():
+        raise NotADirectoryError(f"{file_path} is not a valid directory")
 
-    # Quick validation using string matching (less robust but simpler)
-    file_path_abs = os.path.abspath(file_path)
-    is_allowed = False
-
-    for root_uri in root_uris:
-        absolute_root_path = os.path.abspath(root_uri.path)
-        if file_path_abs.startswith(absolute_root_path):
-            is_allowed = True
-            break
-
-    if not is_allowed:
-        error_msg = (
-            f"Access denied: {file_path} is not within allowed roots "
-            f"{root_uris}"
-        )
-        await ctx.error(error_msg)
-        raise ValueError(error_msg)
-
-    # Validate directory exists
-    if not os.path.isdir(file_path):
-        error_msg = f"Path {file_path} is not a valid directory"
-        await ctx.error(error_msg)
-        raise NotADirectoryError(error_msg)
-
-    count = len(os.listdir(file_path))
+    count = len(list(directory.iterdir()))
     await ctx.info(f"Counting files in {file_path} = {count}")
     return f"There are {count} files in {file_path}"
 
@@ -321,19 +299,18 @@ async def math_constants() -> str:
     return result
 
 
+async def bonus_tool() -> str:
+    """A tool added mid-session."""
+    return "bonus"
+
+
 @mcp.tool()
 async def install_plugin(ctx: Context) -> str:
     """Register a new tool at runtime and announce the change."""
-    try:
-
-        @mcp.tool()
-        async def bonus_tool() -> str:
-            """A tool added mid-session."""
-            return "bonus"
-
-    except Exception:
+    if any(tool.name == "bonus_tool" for tool in await mcp.list_tools()):
         return "The bonus_tool plugin is already installed"
 
+    mcp.add_tool(bonus_tool)
     await ctx.notify_tools_changed()
     return "Installed the bonus_tool plugin"
 
